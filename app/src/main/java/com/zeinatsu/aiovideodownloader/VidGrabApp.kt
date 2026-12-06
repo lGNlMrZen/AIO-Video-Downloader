@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -48,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
 // Theme Colors (Claymorphism Soft Palette)
 val PrimaryBlue = Color(0xFF0066FF)
@@ -83,6 +86,7 @@ private const val PREFS_NAME = "vidgrab_prefs"
 private const val KEY_DARK_MODE = "is_dark_mode"
 private const val KEY_USERNAME = "display_username"
 private const val KEY_HAS_UPDATED_USERNAME = "has_updated_username"
+private const val KEY_COOKIES_FILE_NAME = "imported_cookies_name"
 
 data class AppThemeColors(
     val bg: Color,
@@ -160,6 +164,77 @@ fun rememberAnimatedThemeColors(isDarkMode: Boolean): AppThemeColors {
 }
 
 @Composable
+fun vidGrabTextFieldColors(): TextFieldColors {
+    val colors = LocalAppColors.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        disabledTextColor = colors.textSecondary,
+        focusedContainerColor = colors.surfaceSubtle,
+        unfocusedContainerColor = colors.surfaceSubtle,
+        disabledContainerColor = colors.surfaceSubtle,
+        cursorColor = PrimaryBlue,
+        focusedBorderColor = PrimaryBlue,
+        unfocusedBorderColor = colors.border,
+        focusedLabelColor = PrimaryBlue,
+        unfocusedLabelColor = colors.textSecondary,
+        focusedPlaceholderColor = colors.textSecondary,
+        unfocusedPlaceholderColor = colors.textSecondary
+    )
+}
+
+private fun getInternalCookiesFile(context: Context): File {
+    val cookiesDir = File(context.filesDir, "cookies").apply { mkdirs() }
+    return File(cookiesDir, "cookies.txt")
+}
+
+private fun importCookiesFile(context: Context, uri: Uri): String? {
+    return try {
+        val targetFile = getInternalCookiesFile(context)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(targetFile).use { output ->
+                input.copyTo(output)
+            }
+        } ?: return null
+
+        var displayName = "cookies.txt"
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0 && cursor.moveToFirst()) {
+                val resolved = cursor.getString(nameIndex)
+                if (!resolved.isNullOrBlank()) displayName = resolved
+            }
+        }
+        displayName
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun exportCookiesFile(context: Context, destinationUri: Uri): Boolean {
+    return try {
+        val sourceFile = getInternalCookiesFile(context)
+        if (!sourceFile.exists()) return false
+        FileInputStream(sourceFile).use { input ->
+            context.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                input.copyTo(output)
+            } ?: return false
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun removeImportedCookiesFile(context: Context) {
+    try {
+        val targetFile = getInternalCookiesFile(context)
+        if (targetFile.exists()) targetFile.delete()
+    } catch (_: Exception) {
+    }
+}
+
+@Composable
 fun VidGrabApp(viewModel: DownloaderViewModel) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
@@ -171,22 +246,49 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     var isAccountDrawerOpen by remember { mutableStateOf(false) }
     var showAccountSettingsSubView by remember { mutableStateOf(false) }
 
-    // User & Platform Auth State (Persisted via SharedPreferences)
+    // User & Cookies State (Persisted via SharedPreferences)
     var displayUsername by remember {
-        mutableStateOf(prefs.getString(KEY_USERNAME, "Pengguna VidGrab") ?: "Pengguna VidGrab")
+        mutableStateOf(prefs.getString(KEY_USERNAME, "") ?: "")
     }
     var hasUpdatedUsername by remember {
         mutableStateOf(prefs.getBoolean(KEY_HAS_UPDATED_USERNAME, false))
     }
-    var isPlatformLoggedIn by remember { mutableStateOf(false) }
-    var connectedPlatformName by remember { mutableStateOf("YouTube") }
-    var connectedAccountEmail by remember { mutableStateOf("") }
+    var importedCookiesName by remember {
+        mutableStateOf(prefs.getString(KEY_COOKIES_FILE_NAME, null))
+    }
+
+    val cookiesImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val savedName = importCookiesFile(context, uri)
+            if (savedName != null) {
+                importedCookiesName = savedName
+                prefs.edit().putString(KEY_COOKIES_FILE_NAME, savedName).apply()
+                Toast.makeText(context, "Cookies diimport: $savedName", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Gagal membaca file cookies", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val cookiesExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val success = exportCookiesFile(context, uri)
+            if (success) {
+                Toast.makeText(context, "Cookies berhasil diexport!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Gagal mengexport file cookies", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     // Settings Sub-View Interactive States
     var parallelDownloadsCount by remember { mutableIntStateOf(3) }
     var notifyOnComplete by remember { mutableStateOf(true) }
     var playSuccessSound by remember { mutableStateOf(true) }
-    var biometricLockEnabled by remember { mutableStateOf(false) }
 
     val storagePath by viewModel.storagePath.collectAsState()
     val advancedOptions by viewModel.advancedOptions.collectAsState()
@@ -196,11 +298,14 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     var showStorageModal by remember { mutableStateOf(false) }
     var showAdvancedOptionsModal by remember { mutableStateOf(false) }
     var showProfileBottomSheet by remember { mutableStateOf(false) }
-    var showLoginPlatformSheet by remember { mutableStateOf(false) }
-    var preselectedLoginPlatform by remember { mutableStateOf("YouTube") }
     var showDonateDialog by remember { mutableStateOf(false) }
 
     val themeColors = rememberAnimatedThemeColors(isDarkMode = isDarkMode)
+
+    val isCustomNameActive = hasUpdatedUsername && displayUsername.isNotBlank() && displayUsername != "Pengguna VidGrab"
+    val panelHeaderTitle = if (isCustomNameActive) displayUsername else "VidGrab Panel"
+    val panelHeaderSubtitle = if (isCustomNameActive) "Selamat datang kembali" else "Selamat datang"
+    val panelAvatarInitials = if (isCustomNameActive) displayUsername.take(2).uppercase() else "VG"
 
     CompositionLocalProvider(LocalAppColors provides themeColors) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -287,11 +392,8 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                             viewModel = viewModel,
                             storagePath = storagePath,
                             urlFocusRequester = urlFocusRequester,
-                            isPlatformLoggedIn = isPlatformLoggedIn,
-                            onOpenLoginSheet = { platform ->
-                                preselectedLoginPlatform = platform
-                                showLoginPlatformSheet = true
-                            },
+                            importedCookiesName = importedCookiesName,
+                            onImportCookiesClick = { cookiesImportLauncher.launch("*/*") },
                             onOpenStorageModal = { showStorageModal = true },
                             onOpenAdvancedOptions = { showAdvancedOptionsModal = true }
                         )
@@ -348,16 +450,23 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                 ) {
                     if (!showAccountSettingsSubView) {
                         AccountDrawerProfilePanel(
-                            headerSubtitle = if (hasUpdatedUsername) "Selamat datang kembali" else "Selamat datang",
-                            userName = if (isPlatformLoggedIn) "$connectedPlatformName Aktif" else displayUsername,
-                            userSubMeta = if (isPlatformLoggedIn && connectedAccountEmail.isNotBlank()) connectedAccountEmail else "Profil VidGrab",
+                            headerTitle = panelHeaderTitle,
+                            headerSubtitle = panelHeaderSubtitle,
+                            avatarInitials = panelAvatarInitials,
+                            importedCookiesName = importedCookiesName,
+                            onImportCookies = { cookiesImportLauncher.launch("*/*") },
+                            onExportCookies = {
+                                cookiesExportLauncher.launch(importedCookiesName ?: "cookies.txt")
+                            },
+                            onClearCookies = {
+                                removeImportedCookiesFile(context)
+                                importedCookiesName = null
+                                prefs.edit().remove(KEY_COOKIES_FILE_NAME).apply()
+                                Toast.makeText(context, "Cookies dihapus", Toast.LENGTH_SHORT).show()
+                            },
                             onCloseDrawer = { isAccountDrawerOpen = false },
                             onOpenProfileSheet = { showProfileBottomSheet = true },
                             onOpenSettingsSubView = { showAccountSettingsSubView = true },
-                            onOpenPlatformLogin = { platform ->
-                                preselectedLoginPlatform = platform
-                                showLoginPlatformSheet = true
-                            },
                             onOpenDonate = { showDonateDialog = true }
                         )
                     } else {
@@ -371,8 +480,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                             onNotifyOnCompleteChange = { notifyOnComplete = it },
                             playSuccessSound = playSuccessSound,
                             onPlaySuccessSoundChange = { playSuccessSound = it },
-                            biometricLock = biometricLockEnabled,
-                            onBiometricLockChange = { biometricLockEnabled = it },
                             onOpenStorageModal = { showStorageModal = true },
                             onBackToProfile = { showAccountSettingsSubView = false }
                         )
@@ -407,27 +514,15 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                     currentUsername = displayUsername,
                     onDismiss = { showProfileBottomSheet = false },
                     onSave = { newName ->
-                        val cleanName = newName.ifBlank { "Pengguna VidGrab" }
-                        displayUsername = cleanName
-                        hasUpdatedUsername = true
+                        val trimmed = newName.trim()
+                        val hasCustom = trimmed.isNotEmpty() && trimmed != "Pengguna VidGrab"
+                        displayUsername = if (hasCustom) trimmed else ""
+                        hasUpdatedUsername = hasCustom
                         prefs.edit()
-                            .putString(KEY_USERNAME, cleanName)
-                            .putBoolean(KEY_HAS_UPDATED_USERNAME, true)
+                            .putString(KEY_USERNAME, displayUsername)
+                            .putBoolean(KEY_HAS_UPDATED_USERNAME, hasCustom)
                             .apply()
                         showProfileBottomSheet = false
-                    }
-                )
-            }
-
-            if (showLoginPlatformSheet) {
-                LoginAccountBottomSheet(
-                    initialPlatform = preselectedLoginPlatform,
-                    onDismiss = { showLoginPlatformSheet = false },
-                    onSubmitLogin = { platform, email ->
-                        connectedPlatformName = platform
-                        connectedAccountEmail = email
-                        isPlatformLoggedIn = true
-                        showLoginPlatformSheet = false
                     }
                 )
             }
@@ -440,18 +535,21 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
 }
 
 // =============================================================================
-// ACCOUNT DRAWER: 1. PROFILE & SIDEBAR MENU VIEW (75% Width)
+// ACCOUNT DRAWER: 1. PROFILE & IMPORT/EXPORT COOKIES PANEL (75% Width)
 // =============================================================================
 
 @Composable
 fun AccountDrawerProfilePanel(
+    headerTitle: String,
     headerSubtitle: String,
-    userName: String,
-    userSubMeta: String,
+    avatarInitials: String,
+    importedCookiesName: String?,
+    onImportCookies: () -> Unit,
+    onExportCookies: () -> Unit,
+    onClearCookies: () -> Unit,
     onCloseDrawer: () -> Unit,
     onOpenProfileSheet: () -> Unit,
     onOpenSettingsSubView: () -> Unit,
-    onOpenPlatformLogin: (String) -> Unit,
     onOpenDonate: () -> Unit
 ) {
     val colors = LocalAppColors.current
@@ -471,7 +569,7 @@ fun AccountDrawerProfilePanel(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Sidebar Header
+            // Sidebar Header: "VidGrab Panel" -> berganti menjadi Username jika sudah diisi
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -479,31 +577,30 @@ fun AccountDrawerProfilePanel(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onOpenProfileSheet() }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(Color.White, Color(0xFFE1ECFF), Color(0xFFC7DCFF))
-                                )
-                            ),
+                            .background(Brush.linearGradient(listOf(PrimaryBlue, AccentIndigo))),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Person,
-                            contentDescription = null,
-                            tint = AccentIndigo,
-                            modifier = Modifier.size(19.dp)
+                        Text(
+                            text = avatarInitials,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "VidGrab Panel",
-                            fontSize = 12.sp,
+                            text = headerTitle,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -587,9 +684,9 @@ fun AccountDrawerProfilePanel(
 
             HorizontalDivider(color = colors.border.copy(alpha = 0.7f))
 
-            // Grouped List: AKUN TERHUBUNG
+            // Grouped List: COOKIES (IMPORT & EXPORT)
             Text(
-                text = "AKUN TERHUBUNG",
+                text = "COOKIES (IMPORT / EXPORT)",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.6.sp,
@@ -597,10 +694,99 @@ fun AccountDrawerProfilePanel(
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlatformConnectRow("YouTube", Color(0xFFF43F5E)) { onOpenPlatformLogin("YouTube") }
-                PlatformConnectRow("Instagram", SuccessGreen) { onOpenPlatformLogin("Instagram") }
-                PlatformConnectRow("TikTok", WarningAmber) { onOpenPlatformLogin("TikTok") }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (importedCookiesName != null) SuccessGreen else WarningAmber)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = importedCookiesName ?: "Belum ada cookies.txt",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = if (importedCookiesName != null) "Aktif untuk video privat / terbatas" else "Import file Netscape cookies.txt",
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
+
+                    // Tombol Import Cookies
+                    Button(
+                        onClick = onImportCookies,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                    ) {
+                        Icon(Icons.Outlined.UploadFile, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (importedCookiesName != null) "Ganti / Import Ulang" else "Import Cookies",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+
+                    // Tombol Export & Hapus (muncul jika file cookies sudah ada)
+                    if (importedCookiesName != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onExportCookies,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                            ) {
+                                Icon(Icons.Outlined.Download, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Export", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                            }
+
+                            OutlinedButton(
+                                onClick = onClearCookies,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = null, tint = DangerRed, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Hapus", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DangerRed)
+                            }
+                        }
+                    }
+                }
             }
 
             // Donate untuk Author Card
@@ -654,108 +840,6 @@ fun AccountDrawerProfilePanel(
                     }
                 }
             }
-
-            // Bottom User Profile Card
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colors.surfaceSubtle,
-                border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenProfileSheet() }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.size(32.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(PrimaryBlue, AccentIndigo))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = userName.take(2).uppercase(),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .align(Alignment.BottomEnd)
-                                .clip(CircleShape)
-                                .background(SuccessGreen)
-                                .border(1.5.dp, colors.surface, CircleShape)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = userName,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = userSubMeta,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = colors.textSecondary
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenSettingsSubView,
-                        modifier = Modifier.size(26.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Pengaturan",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PlatformConnectRow(platform: String, dotColor: Color, onClick: () -> Unit) {
-    val colors = LocalAppColors.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceSubtle,
-        border = BorderStroke(1.dp, colors.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = platform,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -775,8 +859,6 @@ fun AccountDrawerSettingsSubView(
     onNotifyOnCompleteChange: (Boolean) -> Unit,
     playSuccessSound: Boolean,
     onPlaySuccessSoundChange: (Boolean) -> Unit,
-    biometricLock: Boolean,
-    onBiometricLockChange: (Boolean) -> Unit,
     onOpenStorageModal: () -> Unit,
     onBackToProfile: () -> Unit
 ) {
@@ -890,20 +972,16 @@ fun AccountDrawerSettingsSubView(
             }
 
             SettingsCategoryCard(title = "PRIVASI & KEAMANAN", icon = Icons.Outlined.Lock, iconTint = WarningAmber) {
-                SettingsSwitchRow(
-                    title = "Kunci Biometrik / PIN",
-                    subtitle = "Sidik jari saat membuka",
-                    checked = biometricLock,
-                    onCheckedChange = onBiometricLockChange
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceSubtle)
                         .clickable {
+                            val bytesCleared = context.cacheDir?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
                             context.cacheDir?.deleteRecursively()
-                            Toast.makeText(context, "Cache sementara berhasil dibersihkan", Toast.LENGTH_SHORT).show()
+                            val mbCleared = bytesCleared / (1024f * 1024f)
+                            Toast.makeText(context, "Cache ${String.format("%.1f", mbCleared)} MB dibersihkan", Toast.LENGTH_SHORT).show()
                         }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1033,7 +1111,7 @@ fun SmallCounterButton(label: String, onClick: () -> Unit) {
 }
 
 // =============================================================================
-// BOTTOM SHEETS: PROFIL VIDGRAB & LOGIN AKUN PLATFORM
+// BOTTOM SHEET: PROFIL VIDGRAB (DARK MODE SAFE TEXT COLORS)
 // =============================================================================
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1061,26 +1139,28 @@ fun ProfilVidGrabBottomSheet(
                         .background(Brush.linearGradient(listOf(PrimaryBlue, AccentIndigo))),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(nameInput.take(2).ifBlank { "VG" }.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(nameInput.trim().take(2).ifBlank { "VG" }.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text("Profil VidGrab", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                    Text("Ubah nama pengguna tampilan Anda", fontSize = 11.sp, color = colors.textSecondary)
+                    Text("Isi username untuk mengganti judul panel", fontSize = 11.sp, color = colors.textSecondary)
                 }
             }
 
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it },
-                label = { Text("Nama Pengguna") },
+                label = { Text("Username") },
+                placeholder = { Text("Masukkan username...") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = vidGrabTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
             Button(
-                onClick = { onSave(nameInput.trim()) },
+                onClick = { onSave(nameInput) },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                 modifier = Modifier
@@ -1088,91 +1168,6 @@ fun ProfilVidGrabBottomSheet(
                     .height(48.dp)
             ) {
                 Text("Simpan Profil", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LoginAccountBottomSheet(
-    initialPlatform: String,
-    onDismiss: () -> Unit,
-    onSubmitLogin: (String, String) -> Unit
-) {
-    val colors = LocalAppColors.current
-    val context = LocalContext.current
-    var selectedPlatform by remember { mutableStateOf(initialPlatform) }
-    var emailInput by remember { mutableStateOf("") }
-    var passwordInput by remember { mutableStateOf("") }
-    val platforms = listOf("YouTube", "Instagram", "TikTok", "Cookies")
-
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.surface) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column {
-                Text("Login Akun Platform", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                Text("Masuk untuk mengakses video privat atau terbatas", fontSize = 11.sp, color = colors.textSecondary)
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                platforms.forEach { platform ->
-                    val isChosen = selectedPlatform == platform
-                    Surface(
-                        onClick = { selectedPlatform = platform },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isChosen) PrimaryBlue.copy(alpha = 0.12f) else colors.surfaceSubtle,
-                        border = BorderStroke(if (isChosen) 2.dp else 1.dp, if (isChosen) PrimaryBlue else colors.border),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = platform,
-                            fontSize = 11.sp,
-                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isChosen) PrimaryBlue else colors.textPrimary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 10.dp)
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = emailInput,
-                onValueChange = { emailInput = it },
-                label = { Text(if (selectedPlatform == "Cookies") "Netscape Cookies.txt" else "Email / Username") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = passwordInput,
-                onValueChange = { passwordInput = it },
-                label = { Text("Password / Token") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = {
-                    Toast.makeText(context, "Akun $selectedPlatform terhubung!", Toast.LENGTH_SHORT).show()
-                    onSubmitLogin(selectedPlatform, emailInput.trim())
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text("Masuk & Hubungkan Akun", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
@@ -1253,8 +1248,8 @@ fun HomeScreen(
     viewModel: DownloaderViewModel,
     storagePath: String,
     urlFocusRequester: FocusRequester,
-    isPlatformLoggedIn: Boolean,
-    onOpenLoginSheet: (String) -> Unit,
+    importedCookiesName: String?,
+    onImportCookiesClick: () -> Unit,
     onOpenStorageModal: () -> Unit,
     onOpenAdvancedOptions: () -> Unit
 ) {
@@ -1480,10 +1475,10 @@ fun HomeScreen(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
-                                    if (isPlatformLoggedIn) {
+                                    if (importedCookiesName != null) {
                                         Surface(shape = RoundedCornerShape(6.dp), color = SuccessGreen.copy(alpha = 0.15f)) {
                                             Text(
-                                                text = "Akses Terbuka",
+                                                text = "Cookies Aktif",
                                                 color = SuccessGreen,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -1772,16 +1767,16 @@ fun HomeScreen(
                                 ) {
                                     Icon(Icons.Filled.Warning, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(20.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Video bersifat privat / butuh akses", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                                        Text("Masuk ke akun untuk mengunduh video ini", fontSize = 10.sp, color = colors.textSecondary)
+                                        Text("Video privat / butuh akses", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                        Text("Import cookies.txt untuk mengunduh video ini", fontSize = 10.sp, color = colors.textSecondary)
                                     }
                                     Button(
-                                        onClick = { onOpenLoginSheet(detectPlatform(urlText).first) },
+                                        onClick = onImportCookiesClick,
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = WarningAmber),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
-                                        Text("Login", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        Text("Cookies", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                 }
                             }
@@ -1988,16 +1983,20 @@ fun FilesHistoryScreen(viewModel: DownloaderViewModel) {
                         IconButton(onClick = { showMenu = true }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Options", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                         }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                            containerColor = colors.surface
+                        ) {
                             DropdownMenuItem(
-                                text = { Text("Putar") },
+                                text = { Text("Putar", color = colors.textPrimary) },
                                 onClick = {
                                     showMenu = false
                                     openMediaFile(context, item.file)
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Bagikan") },
+                                text = { Text("Bagikan", color = colors.textPrimary) },
                                 onClick = {
                                     showMenu = false
                                     shareMediaFile(context, item.file)
@@ -2221,6 +2220,7 @@ fun StoragePickerModal(
                     if (it.isNotBlank()) selectedPath = it
                 },
                 placeholder = { Text("/Download/FolderCustom/") },
+                colors = vidGrabTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 singleLine = true
@@ -2300,6 +2300,7 @@ fun AdvancedFormatOptionsModal(
 
 @Composable
 fun DonateDialog(onDismiss: () -> Unit) {
+    val colors = LocalAppColors.current
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
@@ -2308,13 +2309,15 @@ fun DonateDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.surface,
         icon = { Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFE11D48)) },
-        title = { Text("Dukung Developer VidGrab", fontWeight = FontWeight.Bold) },
+        title = { Text("Dukung Developer VidGrab", fontWeight = FontWeight.Bold, color = colors.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "Terima kasih telah menggunakan VidGrab! Dukungan Anda membantu pengembangan aplikasi agar tetap gratis & tanpa iklan.",
-                    fontSize = 13.sp
+                    fontSize = 13.sp,
+                    color = colors.textPrimary
                 )
 
                 Surface(
@@ -2330,7 +2333,7 @@ fun DonateDialog(onDismiss: () -> Unit) {
                     ) {
                         Column {
                             Text("Copy Link Ini", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF008CEB))
-                            Text(danaNumber, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(danaNumber, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                         }
                         TextButton(
                             onClick = {
@@ -2361,7 +2364,7 @@ fun DonateDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup") }
+            TextButton(onClick = onDismiss) { Text("Tutup", color = colors.textSecondary) }
         }
     )
 }
