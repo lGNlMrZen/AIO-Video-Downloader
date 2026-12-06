@@ -246,7 +246,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     var isAccountDrawerOpen by remember { mutableStateOf(false) }
     var showAccountSettingsSubView by remember { mutableStateOf(false) }
 
-    // User & Cookies State (Persisted via SharedPreferences)
     var displayUsername by remember {
         mutableStateOf(prefs.getString(KEY_USERNAME, "") ?: "")
     }
@@ -285,7 +284,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
         }
     }
 
-    // Settings Sub-View Interactive States
     var parallelDownloadsCount by remember { mutableIntStateOf(3) }
     var notifyOnComplete by remember { mutableStateOf(true) }
     var playSuccessSound by remember { mutableStateOf(true) }
@@ -294,7 +292,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     val advancedOptions by viewModel.advancedOptions.collectAsState()
     val urlFocusRequester = remember { FocusRequester() }
 
-    // Bottom Sheets & Dialogs
     var showStorageModal by remember { mutableStateOf(false) }
     var showAdvancedOptionsModal by remember { mutableStateOf(false) }
     var showProfileBottomSheet by remember { mutableStateOf(false) }
@@ -403,7 +400,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                 }
             }
 
-            // Left 25% Dimmed & Blurred Backdrop (Tap to close drawer)
             AnimatedVisibility(
                 visible = isAccountDrawerOpen,
                 enter = fadeIn(tween(240)),
@@ -422,7 +418,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                 )
             }
 
-            // Right 75% Account Drawer Overlay
             AnimatedVisibility(
                 visible = isAccountDrawerOpen,
                 enter = slideInHorizontally(
@@ -534,10 +529,6 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     }
 }
 
-// =============================================================================
-// ACCOUNT DRAWER: 1. PROFILE & IMPORT/EXPORT COOKIES PANEL (75% Width)
-// =============================================================================
-
 @Composable
 fun AccountDrawerProfilePanel(
     headerTitle: String,
@@ -569,7 +560,6 @@ fun AccountDrawerProfilePanel(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Sidebar Header: "VidGrab Panel" -> berganti menjadi Username jika sudah diisi
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -633,7 +623,6 @@ fun AccountDrawerProfilePanel(
                 }
             }
 
-            // Main Navigation Menu
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SidebarNavItem.entries.forEach { item ->
                     val isSelected = activeMenu == item
@@ -684,7 +673,6 @@ fun AccountDrawerProfilePanel(
 
             HorizontalDivider(color = colors.border.copy(alpha = 0.7f))
 
-            // Grouped List: COOKIES (IMPORT & EXPORT)
             Text(
                 text = "COOKIES (IMPORT / EXPORT)",
                 fontSize = 10.sp,
@@ -731,7 +719,6 @@ fun AccountDrawerProfilePanel(
                         }
                     }
 
-                    // Tombol Import Cookies
                     Button(
                         onClick = onImportCookies,
                         shape = RoundedCornerShape(10.dp),
@@ -751,7 +738,6 @@ fun AccountDrawerProfilePanel(
                         )
                     }
 
-                    // Tombol Export & Hapus (muncul jika file cookies sudah ada)
                     if (importedCookiesName != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -789,7 +775,6 @@ fun AccountDrawerProfilePanel(
                 }
             }
 
-            // Donate untuk Author Card
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = AccentIndigo.copy(alpha = 0.08f),
@@ -843,10 +828,6 @@ fun AccountDrawerProfilePanel(
         }
     }
 }
-
-// =============================================================================
-// ACCOUNT DRAWER: 2. COMPREHENSIVE SETTINGS SUB-VIEW
-// =============================================================================
 
 @Composable
 fun AccountDrawerSettingsSubView(
@@ -1110,10 +1091,6 @@ fun SmallCounterButton(label: String, onClick: () -> Unit) {
     }
 }
 
-// =============================================================================
-// BOTTOM SHEET: PROFIL VIDGRAB (DARK MODE SAFE TEXT COLORS)
-// =============================================================================
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilVidGrabBottomSheet(
@@ -1173,10 +1150,6 @@ fun ProfilVidGrabBottomSheet(
         }
     }
 }
-
-// =============================================================================
-// HEADER, HOME SCREEN, FILES, ALERTS & FLOATING BOTTOM NAV
-// =============================================================================
 
 @Composable
 fun VidGrabHeader(isDark: Boolean, onToggleDark: () -> Unit) {
@@ -1986,7 +1959,7 @@ fun FilesHistoryScreen(viewModel: DownloaderViewModel) {
                         DropdownMenu(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
-                            containerColor = colors.surface
+                            modifier = Modifier.background(colors.surface)
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Putar", color = colors.textPrimary) },
