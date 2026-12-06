@@ -5,12 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -43,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,19 +57,20 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import java.io.File
 
-// Theme Colors
-val PrimaryBlue = Color(0xFF2563EB)
-val AccentPurple = Color(0xFF6366F1)
+// Theme Colors (Claymorphism Soft Palette)
+val PrimaryBlue = Color(0xFF0066FF)
+val AccentIndigo = Color(0xFF4F46E5)
+val AccentPurple = Color(0xFF5B21B6)
 val SuccessGreen = Color(0xFF10B981)
 val WarningAmber = Color(0xFFF59E0B)
 val DangerRed = Color(0xFFEF4444)
 
-val LightBg = Color(0xFFF1F5F9)
+val LightBg = Color(0xFFEDF1F7)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceSubtle = Color(0xFFF8FAFC)
+val LightSurfaceSubtle = Color(0xFFF4F7FC)
 val LightBorder = Color(0xFFE2E8F0)
-val LightTextPrimary = Color(0xFF0F172A)
-val LightTextSecondary = Color(0xFF64748B)
+val LightTextPrimary = Color(0xFF1A2130)
+val LightTextSecondary = Color(0xFF8A97AA)
 
 val DarkBg = Color(0xFF0F172A)
 val DarkSurface = Color(0xFF1E293B)
@@ -71,6 +78,11 @@ val DarkSurfaceSubtle = Color(0xFF334155)
 val DarkBorder = Color(0xFF334155)
 val DarkTextPrimary = Color(0xFFF8FAFC)
 val DarkTextSecondary = Color(0xFF94A3B8)
+
+private const val PREFS_NAME = "vidgrab_prefs"
+private const val KEY_DARK_MODE = "is_dark_mode"
+private const val KEY_USERNAME = "display_username"
+private const val KEY_HAS_UPDATED_USERNAME = "has_updated_username"
 
 data class AppThemeColors(
     val bg: Color,
@@ -86,49 +98,114 @@ val LocalAppColors = compositionLocalOf {
     AppThemeColors(LightBg, LightSurface, LightSurfaceSubtle, LightBorder, LightTextPrimary, LightTextSecondary, false)
 }
 
-enum class NavTab(val title: String, val icon: ImageVector) {
-    HOME("Home", Icons.Outlined.Home),
-    FILES("Files", Icons.Outlined.Folder),
-    ALERTS("Alerts", Icons.Outlined.Notifications),
-    ACCOUNT("Account", Icons.Outlined.Person)
+enum class NavTab(val title: String) {
+    HOME("Home"),
+    FILES("Files"),
+    ALERTS("Alerts"),
+    ACCOUNT("Account")
 }
 
-enum class SidebarMenu(val title: String, val icon: ImageVector) {
-    PROFILE("Profil Akun", Icons.Outlined.Person),
+enum class SidebarNavItem(val title: String, val icon: ImageVector) {
+    PROFILE("Profil Akun", Icons.Outlined.Home),
     DOWNLOADS("Unduhan & Jaringan", Icons.Outlined.Download),
     STORAGE("Folder Penyimpanan", Icons.Outlined.Folder),
     SUBTITLE("Subtitle", Icons.Outlined.Subtitles),
-    ENGINE("Engine yt-dlp & Versi", Icons.Outlined.SystemUpdate)
+    SETTINGS("Pengaturan", Icons.Outlined.Settings)
+}
+
+@Composable
+fun rememberAnimatedThemeColors(isDarkMode: Boolean): AppThemeColors {
+    val animSpec = tween<Color>(durationMillis = 360)
+
+    val bg by animateColorAsState(
+        targetValue = if (isDarkMode) DarkBg else LightBg,
+        animationSpec = animSpec,
+        label = "theme_bg"
+    )
+    val surface by animateColorAsState(
+        targetValue = if (isDarkMode) DarkSurface else LightSurface,
+        animationSpec = animSpec,
+        label = "theme_surface"
+    )
+    val surfaceSubtle by animateColorAsState(
+        targetValue = if (isDarkMode) DarkSurfaceSubtle else LightSurfaceSubtle,
+        animationSpec = animSpec,
+        label = "theme_surface_subtle"
+    )
+    val border by animateColorAsState(
+        targetValue = if (isDarkMode) DarkBorder else LightBorder,
+        animationSpec = animSpec,
+        label = "theme_border"
+    )
+    val textPrimary by animateColorAsState(
+        targetValue = if (isDarkMode) DarkTextPrimary else LightTextPrimary,
+        animationSpec = animSpec,
+        label = "theme_text_primary"
+    )
+    val textSecondary by animateColorAsState(
+        targetValue = if (isDarkMode) DarkTextSecondary else LightTextSecondary,
+        animationSpec = animSpec,
+        label = "theme_text_secondary"
+    )
+
+    return AppThemeColors(
+        bg = bg,
+        surface = surface,
+        surfaceSubtle = surfaceSubtle,
+        border = border,
+        textPrimary = textPrimary,
+        textSecondary = textSecondary,
+        isDark = isDarkMode
+    )
 }
 
 @Composable
 fun VidGrabApp(viewModel: DownloaderViewModel) {
-    var isDarkMode by remember { mutableStateOf(false) }
-    var currentTab by remember { mutableStateOf(NavTab.HOME) }
-    var isAccountSidebarOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
-    var username by remember { mutableStateOf("VidGrab Panel") }
-    var hasCustomUsername by remember { mutableStateOf(false) }
+    var isDarkMode by remember {
+        mutableStateOf(prefs.getBoolean(KEY_DARK_MODE, false))
+    }
+    var currentTab by remember { mutableStateOf(NavTab.HOME) }
+    var isAccountDrawerOpen by remember { mutableStateOf(false) }
+    var showAccountSettingsSubView by remember { mutableStateOf(false) }
+
+    // User & Platform Auth State (Persisted via SharedPreferences)
+    var displayUsername by remember {
+        mutableStateOf(prefs.getString(KEY_USERNAME, "Pengguna VidGrab") ?: "Pengguna VidGrab")
+    }
+    var hasUpdatedUsername by remember {
+        mutableStateOf(prefs.getBoolean(KEY_HAS_UPDATED_USERNAME, false))
+    }
+    var isPlatformLoggedIn by remember { mutableStateOf(false) }
+    var connectedPlatformName by remember { mutableStateOf("YouTube") }
+    var connectedAccountEmail by remember { mutableStateOf("") }
+
+    // Settings Sub-View Interactive States
+    var parallelDownloadsCount by remember { mutableIntStateOf(3) }
+    var notifyOnComplete by remember { mutableStateOf(true) }
+    var playSuccessSound by remember { mutableStateOf(true) }
+    var biometricLockEnabled by remember { mutableStateOf(false) }
 
     val storagePath by viewModel.storagePath.collectAsState()
     val advancedOptions by viewModel.advancedOptions.collectAsState()
+    val urlFocusRequester = remember { FocusRequester() }
 
+    // Bottom Sheets & Dialogs
     var showStorageModal by remember { mutableStateOf(false) }
     var showAdvancedOptionsModal by remember { mutableStateOf(false) }
+    var showProfileBottomSheet by remember { mutableStateOf(false) }
+    var showLoginPlatformSheet by remember { mutableStateOf(false) }
+    var preselectedLoginPlatform by remember { mutableStateOf("YouTube") }
     var showDonateDialog by remember { mutableStateOf(false) }
-    var showEditUsernameDialog by remember { mutableStateOf(false) }
-    var showEngineSettingsDialog by remember { mutableStateOf(false) }
 
-    val themeColors = if (isDarkMode) {
-        AppThemeColors(DarkBg, DarkSurface, DarkSurfaceSubtle, DarkBorder, DarkTextPrimary, DarkTextSecondary, true)
-    } else {
-        AppThemeColors(LightBg, LightSurface, LightSurfaceSubtle, LightBorder, LightTextPrimary, LightTextSecondary, false)
-    }
+    val themeColors = rememberAnimatedThemeColors(isDarkMode = isDarkMode)
 
     CompositionLocalProvider(LocalAppColors provides themeColors) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val blurModifier = if (isAccountSidebarOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier.blur(12.dp)
+            val blurModifier = if (isAccountDrawerOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(8.dp)
             } else {
                 Modifier
             }
@@ -141,36 +218,80 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                 topBar = {
                     VidGrabHeader(
                         isDark = isDarkMode,
-                        onToggleDark = { isDarkMode = !isDarkMode }
+                        onToggleDark = {
+                            val nextDark = !isDarkMode
+                            isDarkMode = nextDark
+                            prefs.edit().putBoolean(KEY_DARK_MODE, nextDark).apply()
+                        }
                     )
                 },
                 bottomBar = {
-                    VidGrabBottomNav(
-                        currentTab = if (isAccountSidebarOpen) NavTab.ACCOUNT else currentTab,
+                    FloatingVidGrabBottomNav(
+                        currentTab = if (isAccountDrawerOpen) NavTab.ACCOUNT else currentTab,
                         onTabSelected = { selected ->
-                            if (selected == NavTab.ACCOUNT) {
-                                if (currentTab != NavTab.HOME && currentTab != NavTab.FILES && currentTab != NavTab.ALERTS) {
+                            when (selected) {
+                                NavTab.ACCOUNT -> {
+                                    showAccountSettingsSubView = false
+                                    isAccountDrawerOpen = true
+                                }
+                                NavTab.HOME -> {
+                                    isAccountDrawerOpen = false
                                     currentTab = NavTab.HOME
                                 }
-                                isAccountSidebarOpen = true
-                            } else {
-                                isAccountSidebarOpen = false
-                                currentTab = selected
-                                if (selected == NavTab.FILES) viewModel.refreshFilesList()
+                                NavTab.FILES -> {
+                                    isAccountDrawerOpen = false
+                                    currentTab = NavTab.FILES
+                                    viewModel.refreshFilesList()
+                                }
+                                NavTab.ALERTS -> {
+                                    isAccountDrawerOpen = false
+                                    currentTab = NavTab.ALERTS
+                                }
+                            }
+                        },
+                        onPlusClick = {
+                            isAccountDrawerOpen = false
+                            currentTab = NavTab.HOME
+                            try {
+                                urlFocusRequester.requestFocus()
+                            } catch (_: Exception) {
                             }
                         }
                     )
                 }
             ) { paddingValues ->
-                Box(
+                val activeContentTab = if (currentTab == NavTab.ACCOUNT) NavTab.HOME else currentTab
+
+                AnimatedContent(
+                    targetState = activeContentTab,
+                    transitionSpec = {
+                        val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (slideInHorizontally(
+                            animationSpec = tween(260),
+                            initialOffsetX = { fullWidth -> direction * (fullWidth / 5) }
+                        ) + fadeIn(animationSpec = tween(260)))
+                            .togetherWith(
+                                slideOutHorizontally(
+                                    animationSpec = tween(220),
+                                    targetOffsetX = { fullWidth -> -direction * (fullWidth / 6) }
+                                ) + fadeOut(animationSpec = tween(180))
+                            )
+                    },
+                    label = "tab_transition",
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(paddingValues)
-                ) {
-                    when (currentTab) {
+                ) { targetTab ->
+                    when (targetTab) {
                         NavTab.HOME, NavTab.ACCOUNT -> HomeScreen(
                             viewModel = viewModel,
                             storagePath = storagePath,
+                            urlFocusRequester = urlFocusRequester,
+                            isPlatformLoggedIn = isPlatformLoggedIn,
+                            onOpenLoginSheet = { platform ->
+                                preselectedLoginPlatform = platform
+                                showLoginPlatformSheet = true
+                            },
                             onOpenStorageModal = { showStorageModal = true },
                             onOpenAdvancedOptions = { showAdvancedOptionsModal = true }
                         )
@@ -180,47 +301,83 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                 }
             }
 
+            // Left 25% Dimmed & Blurred Backdrop (Tap to close drawer)
             AnimatedVisibility(
-                visible = isAccountSidebarOpen,
-                enter = fadeIn(tween(220)),
-                exit = fadeOut(tween(220))
+                visible = isAccountDrawerOpen,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(240))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (isDarkMode) 0.55f else 0.35f))
+                        .background(Color(0xFF0F172A).copy(alpha = if (isDarkMode) 0.50f else 0.22f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
-                            isAccountSidebarOpen = false
+                            isAccountDrawerOpen = false
                         }
                 )
             }
 
+            // Right 75% Account Drawer Overlay
             AnimatedVisibility(
-                visible = isAccountSidebarOpen,
+                visible = isAccountDrawerOpen,
                 enter = slideInHorizontally(
                     initialOffsetX = { fullWidth -> fullWidth },
                     animationSpec = tween(280)
                 ),
                 exit = slideOutHorizontally(
                     targetOffsetX = { fullWidth -> fullWidth },
-                    animationSpec = tween(240)
+                    animationSpec = tween(250)
                 ),
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
-                AccountSidebarOverlay(
-                    viewModel = viewModel,
-                    username = username,
-                    subtitle = if (hasCustomUsername) "Selamat datang kembali" else "Selamat datang",
-                    advancedOptions = advancedOptions,
-                    onClose = { isAccountSidebarOpen = false },
-                    onEditProfile = { showEditUsernameDialog = true },
-                    onOpenStorageModal = { showStorageModal = true },
-                    onOpenEngineDialog = { showEngineSettingsDialog = true },
-                    onOpenDonate = { showDonateDialog = true }
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.75f)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 84.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    if (!showAccountSettingsSubView) {
+                        AccountDrawerProfilePanel(
+                            headerSubtitle = if (hasUpdatedUsername) "Selamat datang kembali" else "Selamat datang",
+                            userName = if (isPlatformLoggedIn) "$connectedPlatformName Aktif" else displayUsername,
+                            userSubMeta = if (isPlatformLoggedIn && connectedAccountEmail.isNotBlank()) connectedAccountEmail else "Profil VidGrab",
+                            onCloseDrawer = { isAccountDrawerOpen = false },
+                            onOpenProfileSheet = { showProfileBottomSheet = true },
+                            onOpenSettingsSubView = { showAccountSettingsSubView = true },
+                            onOpenPlatformLogin = { platform ->
+                                preselectedLoginPlatform = platform
+                                showLoginPlatformSheet = true
+                            },
+                            onOpenDonate = { showDonateDialog = true }
+                        )
+                    } else {
+                        AccountDrawerSettingsSubView(
+                            viewModel = viewModel,
+                            storagePath = storagePath,
+                            advancedOptions = advancedOptions,
+                            parallelCount = parallelDownloadsCount,
+                            onParallelCountChange = { parallelDownloadsCount = it },
+                            notifyOnComplete = notifyOnComplete,
+                            onNotifyOnCompleteChange = { notifyOnComplete = it },
+                            playSuccessSound = playSuccessSound,
+                            onPlaySuccessSoundChange = { playSuccessSound = it },
+                            biometricLock = biometricLockEnabled,
+                            onBiometricLockChange = { biometricLockEnabled = it },
+                            onOpenStorageModal = { showStorageModal = true },
+                            onBackToProfile = { showAccountSettingsSubView = false }
+                        )
+                    }
+                }
             }
 
             if (showStorageModal) {
@@ -245,24 +402,33 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
                 )
             }
 
-            if (showEditUsernameDialog) {
-                EditUsernameDialog(
-                    currentName = username,
-                    onDismiss = { showEditUsernameDialog = false },
+            if (showProfileBottomSheet) {
+                ProfilVidGrabBottomSheet(
+                    currentUsername = displayUsername,
+                    onDismiss = { showProfileBottomSheet = false },
                     onSave = { newName ->
-                        if (newName.isNotBlank()) {
-                            username = newName.trim()
-                            hasCustomUsername = true
-                        }
-                        showEditUsernameDialog = false
+                        val cleanName = newName.ifBlank { "Pengguna VidGrab" }
+                        displayUsername = cleanName
+                        hasUpdatedUsername = true
+                        prefs.edit()
+                            .putString(KEY_USERNAME, cleanName)
+                            .putBoolean(KEY_HAS_UPDATED_USERNAME, true)
+                            .apply()
+                        showProfileBottomSheet = false
                     }
                 )
             }
 
-            if (showEngineSettingsDialog) {
-                EngineInfoDialog(
-                    viewModel = viewModel,
-                    onDismiss = { showEngineSettingsDialog = false }
+            if (showLoginPlatformSheet) {
+                LoginAccountBottomSheet(
+                    initialPlatform = preselectedLoginPlatform,
+                    onDismiss = { showLoginPlatformSheet = false },
+                    onSubmitLogin = { platform, email ->
+                        connectedPlatformName = platform
+                        connectedAccountEmail = email
+                        isPlatformLoggedIn = true
+                        showLoginPlatformSheet = false
+                    }
                 )
             }
 
@@ -273,219 +439,289 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     }
 }
 
+// =============================================================================
+// ACCOUNT DRAWER: 1. PROFILE & SIDEBAR MENU VIEW (75% Width)
+// =============================================================================
+
 @Composable
-fun AccountSidebarOverlay(
-    viewModel: DownloaderViewModel,
-    username: String,
-    subtitle: String,
-    advancedOptions: AdvancedDownloadOptions,
-    onClose: () -> Unit,
-    onEditProfile: () -> Unit,
-    onOpenStorageModal: () -> Unit,
-    onOpenEngineDialog: () -> Unit,
+fun AccountDrawerProfilePanel(
+    headerSubtitle: String,
+    userName: String,
+    userSubMeta: String,
+    onCloseDrawer: () -> Unit,
+    onOpenProfileSheet: () -> Unit,
+    onOpenSettingsSubView: () -> Unit,
+    onOpenPlatformLogin: (String) -> Unit,
     onOpenDonate: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    var selectedMenu by remember { mutableStateOf(SidebarMenu.PROFILE) }
+    var activeMenu by remember { mutableStateOf(SidebarNavItem.PROFILE) }
 
     Surface(
-        modifier = Modifier
-            .fillMaxHeight()
-            .fillMaxWidth(0.88f)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(vertical = 10.dp, horizontal = 8.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            ),
+        modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(28.dp),
         color = colors.surface,
-        shadowElevation = 16.dp,
-        border = BorderStroke(1.dp, colors.border)
+        shadowElevation = 18.dp,
+        border = BorderStroke(1.5.dp, if (colors.isDark) Color(0xFF475569).copy(alpha = 0.5f) else Color.White)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(18.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Sidebar Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(PrimaryBlue.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Person,
-                        contentDescription = "Avatar",
-                        tint = PrimaryBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = username,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = subtitle,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = colors.textSecondary
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(Color.White, Color(0xFFE1ECFF), Color(0xFFC7DCFF))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = null,
+                            tint = AccentIndigo,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "VidGrab Panel",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = headerSubtitle,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textSecondary
+                        )
+                    }
                 }
 
                 IconButton(
-                    onClick = onClose,
+                    onClick = onCloseDrawer,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(colors.surfaceSubtle)
                         .border(1.dp, colors.border, CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardDoubleArrowRight,
-                        contentDescription = "Tutup Sidebar",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = "Tutup Panel Akun",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-
-            SidebarMenu.entries.forEach { item ->
-                val isSelected = selectedMenu == item
-                val itemModifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .then(
-                        if (isSelected) {
-                            Modifier.background(Brush.horizontalGradient(listOf(PrimaryBlue, AccentPurple)))
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clickable {
-                        selectedMenu = item
-                        when (item) {
-                            SidebarMenu.PROFILE -> onEditProfile()
-                            SidebarMenu.DOWNLOADS -> viewModel.updateAdvancedOptions(
-                                advancedOptions.copy(wifiOnly = !advancedOptions.wifiOnly)
+            // Main Navigation Menu
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SidebarNavItem.entries.forEach { item ->
+                    val isSelected = activeMenu == item
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .then(
+                                if (isSelected) {
+                                    Modifier.background(
+                                        Brush.horizontalGradient(
+                                            listOf(AccentPurple, AccentIndigo, PrimaryBlue)
+                                        )
+                                    )
+                                } else {
+                                    Modifier
+                                }
                             )
-                            SidebarMenu.STORAGE -> onOpenStorageModal()
-                            SidebarMenu.SUBTITLE -> viewModel.updateAdvancedOptions(
-                                advancedOptions.copy(includeSubtitles = !advancedOptions.includeSubtitles)
-                            )
-                            SidebarMenu.ENGINE -> onOpenEngineDialog()
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-
-                Row(
-                    modifier = itemModifier,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.title,
-                        tint = if (isSelected) Color.White else colors.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = item.title,
-                        fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    when (item) {
-                        SidebarMenu.DOWNLOADS -> Text(
-                            text = if (advancedOptions.wifiOnly) "Wi-Fi" else "Semua",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color.White else PrimaryBlue
+                            .clickable {
+                                activeMenu = item
+                                if (item == SidebarNavItem.PROFILE) {
+                                    onOpenProfileSheet()
+                                } else {
+                                    onOpenSettingsSubView()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.title,
+                            tint = if (isSelected) Color.White else colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
-                        SidebarMenu.SUBTITLE -> Text(
-                            text = if (advancedOptions.includeSubtitles) "ON" else "OFF",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color.White else colors.textSecondary
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = item.title,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (isSelected) Color.White else colors.textPrimary
                         )
-                        else -> {}
                     }
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = colors.border)
+            HorizontalDivider(color = colors.border.copy(alpha = 0.7f))
 
+            // Grouped List: AKUN TERHUBUNG
             Text(
                 text = "AKUN TERHUBUNG",
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-                color = PrimaryBlue,
-                modifier = Modifier.padding(bottom = 10.dp)
+                letterSpacing = 0.6.sp,
+                color = AccentIndigo,
+                modifier = Modifier.padding(horizontal = 2.dp)
             )
 
-            ConnectedAccountRow("YouTube", Color(0xFFEF4444))
-            Spacer(modifier = Modifier.height(8.dp))
-            ConnectedAccountRow("Instagram", Color(0xFF10B981))
-            Spacer(modifier = Modifier.height(8.dp))
-            ConnectedAccountRow("TikTok", Color(0xFFF59E0B))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PlatformConnectRow("YouTube", Color(0xFFF43F5E)) { onOpenPlatformLogin("YouTube") }
+                PlatformConnectRow("Instagram", SuccessGreen) { onOpenPlatformLogin("Instagram") }
+                PlatformConnectRow("TikTok", WarningAmber) { onOpenPlatformLogin("TikTok") }
+            }
 
-            Spacer(modifier = Modifier.height(18.dp))
-
+            // Donate untuk Author Card
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = PrimaryBlue.copy(alpha = 0.06f),
-                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.15f)),
+                shape = RoundedCornerShape(16.dp),
+                color = AccentIndigo.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.2f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AccentPurple),
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Brush.linearGradient(listOf(AccentIndigo, AccentPurple))),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.Favorite, contentDescription = "Donate", tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Donate untuk Author", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
-                        Text("Dukung pengembangan", fontSize = 11.sp, color = colors.textSecondary)
+                        Text(
+                            text = "Donate untuk Author",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Dukung pengembangan",
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textSecondary
+                        )
                     }
                     Button(
                         onClick = onOpenDonate,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentPurple),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(28.dp)
                     ) {
-                        Text("Donate", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Donate", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+
+            // Bottom User Profile Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenProfileSheet() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(32.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(PrimaryBlue, AccentIndigo))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = userName.take(2).uppercase(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .align(Alignment.BottomEnd)
+                                .clip(CircleShape)
+                                .background(SuccessGreen)
+                                .border(1.5.dp, colors.surface, CircleShape)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = userName,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = userSubMeta,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.textSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettingsSubView,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "Pengaturan",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -494,96 +730,458 @@ fun AccountSidebarOverlay(
 }
 
 @Composable
-fun ConnectedAccountRow(platform: String, dotColor: Color) {
+fun PlatformConnectRow(platform: String, dotColor: Color, onClick: () -> Unit) {
     val colors = LocalAppColors.current
-    val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = colors.surfaceSubtle,
         border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
-                Toast.makeText(context, "$platform siap digunakan tanpa login", Toast.LENGTH_SHORT).show()
-            }
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(text = platform, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = platform,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+        }
+    }
+}
+
+// =============================================================================
+// ACCOUNT DRAWER: 2. COMPREHENSIVE SETTINGS SUB-VIEW
+// =============================================================================
+
+@Composable
+fun AccountDrawerSettingsSubView(
+    viewModel: DownloaderViewModel,
+    storagePath: String,
+    advancedOptions: AdvancedDownloadOptions,
+    parallelCount: Int,
+    onParallelCountChange: (Int) -> Unit,
+    notifyOnComplete: Boolean,
+    onNotifyOnCompleteChange: (Boolean) -> Unit,
+    playSuccessSound: Boolean,
+    onPlaySuccessSoundChange: (Boolean) -> Unit,
+    biometricLock: Boolean,
+    onBiometricLockChange: (Boolean) -> Unit,
+    onOpenStorageModal: () -> Unit,
+    onBackToProfile: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val context = LocalContext.current
+    val updateStatus by viewModel.engineUpdateStatus.collectAsState()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(28.dp),
+        color = colors.bg,
+        shadowElevation = 18.dp,
+        border = BorderStroke(1.5.dp, colors.border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(
+                        onClick = onBackToProfile,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(colors.surface)
+                            .border(1.dp, colors.border, CircleShape)
+                    ) {
+                        Icon(Icons.Filled.ChevronLeft, contentDescription = "Kembali", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Pengaturan", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        Text("Preferensi unduhan", fontSize = 10.sp, color = colors.textSecondary)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = PrimaryBlue.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.25f))
+                ) {
+                    Text(
+                        text = "v2.0.0",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            SettingsCategoryCard(title = "UNDUHAN & JARINGAN", icon = Icons.Outlined.Download, iconTint = PrimaryBlue) {
+                SettingsSwitchRow(
+                    title = "Unduh Hanya Wi-Fi",
+                    subtitle = "Hemat kuota data seluler",
+                    checked = advancedOptions.wifiOnly,
+                    onCheckedChange = { viewModel.updateAdvancedOptions(advancedOptions.copy(wifiOnly = it)) }
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceSubtle)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Unduhan Bersamaan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                        Text("Antrean paralel", fontSize = 9.sp, color = colors.textSecondary)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallCounterButton("-") { if (parallelCount > 1) onParallelCountChange(parallelCount - 1) }
+                        Text("$parallelCount", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        SmallCounterButton("+") { if (parallelCount < 8) onParallelCountChange(parallelCount + 1) }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceSubtle)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Lokasi Penyimpanan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                        Text(storagePath, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.textSecondary)
+                    }
+                    TextButton(onClick = onOpenStorageModal, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Text("Ubah", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                    }
+                }
+            }
+
+            SettingsCategoryCard(title = "FORMAT & SUBTITLE", icon = Icons.Outlined.Movie, iconTint = SuccessGreen) {
+                SettingsSwitchRow(
+                    title = "Auto-Convert Subtitle",
+                    subtitle = "Simpan terjemahan .SRT",
+                    checked = advancedOptions.includeSubtitles,
+                    onCheckedChange = { viewModel.updateAdvancedOptions(advancedOptions.copy(includeSubtitles = it)) }
+                )
+            }
+
+            SettingsCategoryCard(title = "PRIVASI & KEAMANAN", icon = Icons.Outlined.Lock, iconTint = WarningAmber) {
+                SettingsSwitchRow(
+                    title = "Kunci Biometrik / PIN",
+                    subtitle = "Sidik jari saat membuka",
+                    checked = biometricLock,
+                    onCheckedChange = onBiometricLockChange
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceSubtle)
+                        .clickable {
+                            context.cacheDir?.deleteRecursively()
+                            Toast.makeText(context, "Cache sementara berhasil dibersihkan", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Hapus Cache Sementara", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = DangerRed)
+                        Text("Kosongkan berkas sisa", fontSize = 9.sp, color = colors.textSecondary)
+                    }
+                    Surface(shape = RoundedCornerShape(8.dp), color = DangerRed.copy(alpha = 0.12f)) {
+                        Text("Bersihkan", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = DangerRed, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    }
+                }
+            }
+
+            SettingsCategoryCard(title = "NOTIFIKASI & ENGINE", icon = Icons.Outlined.Notifications, iconTint = Color(0xFFD946EF)) {
+                SettingsSwitchRow(
+                    title = "Notifikasi Selesai",
+                    subtitle = "Peringatan saat file siap",
+                    checked = notifyOnComplete,
+                    onCheckedChange = onNotifyOnCompleteChange
+                )
+                SettingsSwitchRow(
+                    title = "Suara Sukses",
+                    subtitle = "Nada notifikasi selesai",
+                    checked = playSuccessSound,
+                    onCheckedChange = onPlaySuccessSoundChange
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceSubtle)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Engine yt-dlp", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                        Text(updateStatus ?: viewModel.getEngineVersion(), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.textSecondary)
+                    }
+                    TextButton(onClick = { viewModel.updateYtDlpEngine() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Text("Periksa", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-fun EditUsernameDialog(
-    currentName: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
+fun SettingsCategoryCard(
+    title: String,
+    icon: ImageVector,
+    iconTint: Color,
+    content: @Composable ColumnScope.() -> Unit
 ) {
-    var text by remember { mutableStateOf(currentName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ubah Username", fontWeight = FontWeight.Bold) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text("Username") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            Button(onClick = { onSave(text) }) { Text("Simpan") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+    val colors = LocalAppColors.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(iconTint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(13.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(title, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            }
+            content()
         }
-    )
+    }
 }
 
 @Composable
-fun EngineInfoDialog(
-    viewModel: DownloaderViewModel,
-    onDismiss: () -> Unit
+fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
 ) {
     val colors = LocalAppColors.current
-    val updateStatus by viewModel.engineUpdateStatus.collectAsState()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.surface,
-        title = { Text("Engine & Versi Aplikasi", fontWeight = FontWeight.Bold, color = colors.textPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Versi Aplikasi: v2.0.0", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                Text(
-                    text = updateStatus ?: "Core Engine yt-dlp: ${viewModel.getEngineVersion()}",
-                    fontSize = 12.sp,
-                    color = colors.textSecondary
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { viewModel.updateYtDlpEngine() },
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-            ) {
-                Text("Update yt-dlp", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup") }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceSubtle)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            Text(subtitle, fontSize = 9.sp, color = colors.textSecondary)
         }
-    )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = PrimaryBlue)
+        )
+    }
 }
+
+@Composable
+fun SmallCounterButton(label: String, onClick: () -> Unit) {
+    val colors = LocalAppColors.current
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+    }
+}
+
+// =============================================================================
+// BOTTOM SHEETS: PROFIL VIDGRAB & LOGIN AKUN PLATFORM
+// =============================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfilVidGrabBottomSheet(
+    currentUsername: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    val colors = LocalAppColors.current
+    var nameInput by remember { mutableStateOf(currentUsername) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.surface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(PrimaryBlue, AccentIndigo))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(nameInput.take(2).ifBlank { "VG" }.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text("Profil VidGrab", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                    Text("Ubah nama pengguna tampilan Anda", fontSize = 11.sp, color = colors.textSecondary)
+                }
+            }
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text("Nama Pengguna") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = { onSave(nameInput.trim()) },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text("Simpan Profil", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LoginAccountBottomSheet(
+    initialPlatform: String,
+    onDismiss: () -> Unit,
+    onSubmitLogin: (String, String) -> Unit
+) {
+    val colors = LocalAppColors.current
+    val context = LocalContext.current
+    var selectedPlatform by remember { mutableStateOf(initialPlatform) }
+    var emailInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    val platforms = listOf("YouTube", "Instagram", "TikTok", "Cookies")
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.surface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column {
+                Text("Login Akun Platform", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Text("Masuk untuk mengakses video privat atau terbatas", fontSize = 11.sp, color = colors.textSecondary)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                platforms.forEach { platform ->
+                    val isChosen = selectedPlatform == platform
+                    Surface(
+                        onClick = { selectedPlatform = platform },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isChosen) PrimaryBlue.copy(alpha = 0.12f) else colors.surfaceSubtle,
+                        border = BorderStroke(if (isChosen) 2.dp else 1.dp, if (isChosen) PrimaryBlue else colors.border),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = platform,
+                            fontSize = 11.sp,
+                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isChosen) PrimaryBlue else colors.textPrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = emailInput,
+                onValueChange = { emailInput = it },
+                label = { Text(if (selectedPlatform == "Cookies") "Netscape Cookies.txt" else "Email / Username") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = passwordInput,
+                onValueChange = { passwordInput = it },
+                label = { Text("Password / Token") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    Toast.makeText(context, "Akun $selectedPlatform terhubung!", Toast.LENGTH_SHORT).show()
+                    onSubmitLogin(selectedPlatform, emailInput.trim())
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text("Masuk & Hubungkan Akun", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}
+
+// =============================================================================
+// HEADER, HOME SCREEN, FILES, ALERTS & FLOATING BOTTOM NAV
+// =============================================================================
 
 @Composable
 fun VidGrabHeader(isDark: Boolean, onToggleDark: () -> Unit) {
@@ -600,17 +1198,17 @@ fun VidGrabHeader(isDark: Boolean, onToggleDark: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8)))),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PrimaryBlue),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column {
-                Text("VidGrab", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                Text("Fast Link Downloader", fontSize = 12.sp, color = colors.textSecondary)
+                Text("VidGrab", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Text("Fast Link Downloader", fontSize = 11.sp, color = colors.textSecondary)
             }
         }
 
@@ -634,7 +1232,7 @@ fun VidGrabHeader(isDark: Boolean, onToggleDark: () -> Unit) {
             IconButton(
                 onClick = onToggleDark,
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(colors.surface)
                     .border(1.dp, colors.border, CircleShape)
@@ -643,7 +1241,7 @@ fun VidGrabHeader(isDark: Boolean, onToggleDark: () -> Unit) {
                     imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                     contentDescription = "Toggle Dark Mode",
                     tint = if (isDark) WarningAmber else colors.textPrimary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -654,6 +1252,9 @@ fun VidGrabHeader(isDark: Boolean, onToggleDark: () -> Unit) {
 fun HomeScreen(
     viewModel: DownloaderViewModel,
     storagePath: String,
+    urlFocusRequester: FocusRequester,
+    isPlatformLoggedIn: Boolean,
+    onOpenLoginSheet: (String) -> Unit,
     onOpenStorageModal: () -> Unit,
     onOpenAdvancedOptions: () -> Unit
 ) {
@@ -680,11 +1281,11 @@ fun HomeScreen(
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(30.dp),
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(24.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(30.dp))
             ) {
                 Column(
                     modifier = Modifier
@@ -694,20 +1295,20 @@ fun HomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(58.dp)
                             .clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(Color(0xFFDBEAFE), Color(0xFFEFF6FF)))),
+                            .background(Brush.radialGradient(listOf(Color.White, Color(0xFFE1ECFF), Color(0xFFC7DCFF)))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Filled.ArrowDownward, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(26.dp))
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Tempel tautan video di sini", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textPrimary)
+                    Text("Tempel tautan video di sini", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.textPrimary)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Mendukung YouTube, TikTok, Instagram & Facebook hingga resolusi 1080p / 4K.",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         textAlign = TextAlign.Center,
                         color = colors.textSecondary
                     )
@@ -729,15 +1330,17 @@ fun HomeScreen(
 
                             Box(modifier = Modifier.weight(1f)) {
                                 if (urlText.isEmpty()) {
-                                    Text("https://...", fontSize = 13.sp, color = colors.textSecondary)
+                                    Text("https://...", fontSize = 12.sp, color = colors.textSecondary)
                                 }
                                 BasicTextField(
                                     value = urlText,
                                     onValueChange = { viewModel.onUrlChanged(it) },
                                     singleLine = true,
-                                    textStyle = TextStyle(fontSize = 13.sp, color = colors.textPrimary),
+                                    textStyle = TextStyle(fontSize = 12.sp, color = colors.textPrimary),
                                     cursorBrush = SolidColor(PrimaryBlue),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(urlFocusRequester)
                                 )
                             }
 
@@ -747,9 +1350,9 @@ fun HomeScreen(
                                         viewModel.onUrlChanged("")
                                         viewModel.resetState()
                                     },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(26.dp)
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
                                 }
                             }
 
@@ -762,12 +1365,11 @@ fun HomeScreen(
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.surface),
-                                border = BorderStroke(1.dp, colors.border),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue.copy(alpha = 0.1f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 elevation = ButtonDefaults.buttonElevation(0.dp)
                             ) {
-                                Text("Paste", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
+                                Text("Paste", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
                             }
                         }
                     }
@@ -783,7 +1385,7 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .height(44.dp)
                     ) {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Cek Video", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
@@ -804,14 +1406,14 @@ fun HomeScreen(
                             .border(1.dp, colors.border, RoundedCornerShape(20.dp))
                     ) {
                         Row(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(26.dp), color = PrimaryBlue, strokeWidth = 3.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = PrimaryBlue, strokeWidth = 3.dp)
                             Column {
-                                Text("Menganalisis tautan...", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.textPrimary)
-                                Text("Mengambil thumbnail & daftar resolusi", fontSize = 12.sp, color = colors.textSecondary)
+                                Text("Menganalisis tautan...", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                                Text("Mengambil thumbnail & daftar resolusi", fontSize = 11.sp, color = colors.textSecondary)
                             }
                         }
                     }
@@ -838,7 +1440,7 @@ fun HomeScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = 92.dp, height = 74.dp)
+                                    .size(width = 88.dp, height = 72.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0xFF1E1B4B)),
                                 contentAlignment = Alignment.Center
@@ -851,7 +1453,7 @@ fun HomeScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                                 }
 
                                 Box(
@@ -861,27 +1463,40 @@ fun HomeScreen(
                                         .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
                                         .padding(horizontal = 4.dp, vertical = 2.dp)
                                 ) {
-                                    Text(details.durationText, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text(details.durationText, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
 
                             Spacer(modifier = Modifier.width(12.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
-                                Surface(shape = RoundedCornerShape(6.dp), color = platformInfo.second.copy(alpha = 0.14f)) {
-                                    Text(
-                                        text = platformInfo.first,
-                                        color = platformInfo.second,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(shape = RoundedCornerShape(6.dp), color = platformInfo.second.copy(alpha = 0.14f)) {
+                                        Text(
+                                            text = platformInfo.first,
+                                            color = platformInfo.second,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    if (isPlatformLoggedIn) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = SuccessGreen.copy(alpha = 0.15f)) {
+                                            Text(
+                                                text = "Akses Terbuka",
+                                                color = SuccessGreen,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = details.title,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     color = colors.textPrimary
@@ -905,11 +1520,11 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("PILIH KUALITAS FILE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
+                        Text("PILIH KUALITAS FILE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
                         TextButton(onClick = onOpenAdvancedOptions, contentPadding = PaddingValues(0.dp)) {
                             Icon(Icons.Filled.Tune, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Opsi Lanjutan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
+                            Text("Opsi Lanjutan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
                         }
                     }
                 }
@@ -944,14 +1559,14 @@ fun HomeScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
                             onClick = { viewModel.resetState() },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceSubtle),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp),
+                                .height(48.dp),
                             elevation = ButtonDefaults.buttonElevation(0.dp)
                         ) {
-                            Text("Cancel", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                            Text("Cancel", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
                         }
 
                         Button(
@@ -959,13 +1574,13 @@ fun HomeScreen(
                                 val chosenFormat = details.formats.getOrElse(selectedQualityIndex) { details.formats.first() }
                                 viewModel.startDownload(details, chosenFormat)
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(48.dp)
                         ) {
-                            Text("Download", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Download", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(Icons.Filled.ArrowDownward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                         }
@@ -990,7 +1605,7 @@ fun HomeScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(42.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (state.isPaused) WarningAmber.copy(alpha = 0.15f) else Color(0xFFDBEAFE)),
                                     contentAlignment = Alignment.Center
@@ -999,7 +1614,7 @@ fun HomeScreen(
                                         imageVector = if (state.isPaused) Icons.Filled.Pause else Icons.Filled.Videocam,
                                         contentDescription = null,
                                         tint = if (state.isPaused) WarningAmber else PrimaryBlue,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1007,7 +1622,7 @@ fun HomeScreen(
                                     Text(
                                         text = state.details.title,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
+                                        fontSize = 13.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = colors.textPrimary
@@ -1015,12 +1630,12 @@ fun HomeScreen(
                                     Row {
                                         Text(
                                             text = if (state.isPaused) "Dijeda • ${state.progress.toInt()}%" else "${state.progress.toInt()}% • ",
-                                            fontSize = 12.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (state.isPaused) WarningAmber else PrimaryBlue
                                         )
                                         if (!state.isPaused && state.etaSeconds > 0) {
-                                            Text("${state.etaSeconds} sec left", fontSize = 12.sp, color = colors.textSecondary)
+                                            Text("${state.etaSeconds} sec left", fontSize = 11.sp, color = colors.textSecondary)
                                         }
                                     }
                                 }
@@ -1059,9 +1674,9 @@ fun HomeScreen(
                                     border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(40.dp)
+                                        .height(38.dp)
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Close, contentDescription = null, tint = DangerRed, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Batal", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DangerRed)
                                 }
@@ -1077,13 +1692,13 @@ fun HomeScreen(
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(40.dp)
+                                        .height(38.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (state.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
@@ -1108,7 +1723,7 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(22.dp))
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Unduhan Selesai!", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
@@ -1120,19 +1735,55 @@ fun HomeScreen(
             }
 
             is DownloadUiState.Error -> {
+                val isAuthRelated = state.message.contains("login", true) ||
+                        state.message.contains("private", true) ||
+                        state.message.contains("sign in", true) ||
+                        state.message.contains("403", true)
+
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = DangerRed.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Error, contentDescription = null, tint = DangerRed, modifier = Modifier.size(24.dp))
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Terjadi Kesalahan", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = DangerRed)
-                                Text(state.message, fontSize = 11.sp, color = colors.textPrimary)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = DangerRed.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Error, contentDescription = null, tint = DangerRed, modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Terjadi Kesalahan", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = DangerRed)
+                                    Text(state.message, fontSize = 11.sp, color = colors.textPrimary)
+                                }
+                            }
+                        }
+
+                        if (isAuthRelated) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = WarningAmber.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Filled.Warning, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(20.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Video bersifat privat / butuh akses", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                        Text("Masuk ke akun untuk mengunduh video ini", fontSize = 10.sp, color = colors.textSecondary)
+                                    }
+                                    Button(
+                                        onClick = { onOpenLoginSheet(detectPlatform(urlText).first) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = WarningAmber),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Login", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1144,17 +1795,17 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Penyimpanan: ", fontSize = 12.sp, color = colors.textSecondary)
+                    Text("Penyimpanan: ", fontSize = 11.sp, color = colors.textSecondary)
                     Text(
                         text = storagePath,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1162,12 +1813,12 @@ fun HomeScreen(
                     )
                 }
                 TextButton(onClick = onOpenStorageModal, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                    Text("Ubah", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                    Text("Ubah", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
                 }
             }
         }
 
-        item { Spacer(modifier = Modifier.height(20.dp)) }
+        item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 }
 
@@ -1196,8 +1847,8 @@ fun ResolutionCard(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) PrimaryBlue.copy(alpha = 0.08f) else colors.surface,
         border = BorderStroke(
             width = if (isSelected) 2.dp else 1.dp,
             color = if (isSelected) PrimaryBlue else colors.border
@@ -1207,7 +1858,7 @@ fun ResolutionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp)
+                .padding(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1217,16 +1868,16 @@ fun ResolutionCard(
                 Text(
                     text = label,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     color = if (isSelected) PrimaryBlue else colors.textPrimary
                 )
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = if (isSelected) PrimaryBlue else colors.surfaceSubtle
                 ) {
                     Text(
                         text = badge,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isSelected) Color.White else colors.textSecondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1234,7 +1885,7 @@ fun ResolutionCard(
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
-            Text("$formatExt • $note", fontSize = 11.sp, color = colors.textSecondary)
+            Text("$formatExt • $note", fontSize = 10.sp, color = colors.textSecondary)
         }
     }
 }
@@ -1283,11 +1934,11 @@ fun FilesHistoryScreen(viewModel: DownloaderViewModel) {
             var showMenu by remember { mutableStateOf(false) }
 
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(22.dp))
                     .clickable { openMediaFile(context, item.file) }
             ) {
                 Row(
@@ -1298,30 +1949,39 @@ fun FilesHistoryScreen(viewModel: DownloaderViewModel) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (item.format == "M4A" || item.format == "MP3") Color(0xFFFEF3C7) else Color(0xFFDBEAFE)),
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (item.format == "M4A" || item.format == "MP3")
+                                    Brush.linearGradient(listOf(SuccessGreen, Color(0xFF0D9488)))
+                                else
+                                    Brush.linearGradient(listOf(PrimaryBlue, AccentIndigo))
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (item.format == "M4A" || item.format == "MP3") Icons.Filled.Audiotrack else Icons.Filled.Movie,
+                            imageVector = if (item.format == "M4A" || item.format == "MP3") Icons.Filled.Audiotrack else Icons.Filled.PlayArrow,
                             contentDescription = null,
-                            tint = if (item.format == "M4A" || item.format == "MP3") WarningAmber else PrimaryBlue,
-                            modifier = Modifier.size(22.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.title,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = colors.textPrimary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text("${item.format} • ${item.sizeText} • ${item.dateText}", fontSize = 11.sp, color = colors.textSecondary)
+                        Text("${item.format} • ${item.sizeText} • ${item.dateText}", fontSize = 10.sp, color = colors.textSecondary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(shape = RoundedCornerShape(6.dp), color = SuccessGreen.copy(alpha = 0.14f)) {
+                            Text("Selesai", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = SuccessGreen, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
                     }
 
                     Box {
@@ -1474,11 +2134,11 @@ fun AlertsScreen(viewModel: DownloaderViewModel) {
         ) {
             items(alerts) { alert ->
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = colors.surface),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, colors.border, RoundedCornerShape(18.dp))
                 ) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -1631,7 +2291,7 @@ fun AdvancedFormatOptionsModal(
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Terapkan Pengaturan", color = Color.White)
+                Text("Terapkan", color = Color.White)
             }
             Spacer(modifier = Modifier.height(24.dp))
         }
@@ -1707,43 +2367,57 @@ fun DonateDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-fun VidGrabBottomNav(currentTab: NavTab, onTabSelected: (NavTab) -> Unit) {
+fun FloatingVidGrabBottomNav(
+    currentTab: NavTab,
+    onTabSelected: (NavTab) -> Unit,
+    onPlusClick: () -> Unit
+) {
     val colors = LocalAppColors.current
 
-    Surface(
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
-        shadowElevation = 8.dp,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Row(
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = colors.surface.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, colors.border),
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp, horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
+                .align(Alignment.BottomCenter)
         ) {
-            BottomNavItem(Icons.Filled.Home, "Home", currentTab == NavTab.HOME) { onTabSelected(NavTab.HOME) }
-            BottomNavItem(Icons.Filled.Folder, "Files", currentTab == NavTab.FILES) { onTabSelected(NavTab.FILES) }
-
-            FloatingActionButton(
-                onClick = { onTabSelected(NavTab.HOME) },
-                shape = CircleShape,
-                containerColor = colors.surface,
-                contentColor = PrimaryBlue,
-                elevation = FloatingActionButtonDefaults.elevation(3.dp),
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .border(1.dp, colors.border, CircleShape)
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp, horizontal = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Add Download")
+                BottomNavItem(Icons.Outlined.Home, "Home", currentTab == NavTab.HOME) { onTabSelected(NavTab.HOME) }
+                BottomNavItem(Icons.Filled.Folder, "Files", currentTab == NavTab.FILES) { onTabSelected(NavTab.FILES) }
+                Spacer(modifier = Modifier.width(52.dp))
+                BottomNavItem(Icons.Outlined.Notifications, "Alerts", currentTab == NavTab.ALERTS) { onTabSelected(NavTab.ALERTS) }
+                BottomNavItem(Icons.Outlined.AccountBox, "Account", currentTab == NavTab.ACCOUNT) { onTabSelected(NavTab.ACCOUNT) }
             }
+        }
 
-            BottomNavItem(Icons.Filled.Notifications, "Alerts", currentTab == NavTab.ALERTS) { onTabSelected(NavTab.ALERTS) }
-            BottomNavItem(Icons.Filled.Person, "Account", currentTab == NavTab.ACCOUNT) { onTabSelected(NavTab.ACCOUNT) }
+        Surface(
+            onClick = onPlusClick,
+            shape = CircleShape,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .size(52.dp)
+                .align(Alignment.TopCenter)
+                .offset(y = (-14).dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Add, contentDescription = "Tambah Tautan", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+            }
         }
     }
 }
@@ -1751,16 +2425,25 @@ fun VidGrabBottomNav(currentTab: NavTab, onTabSelected: (NavTab) -> Unit) {
 @Composable
 fun BottomNavItem(icon: ImageVector, label: String, isSelected: Boolean, onClick: () -> Unit) {
     val colors = LocalAppColors.current
-    val itemColor = if (isSelected) PrimaryBlue else colors.textSecondary
+    val itemColor by animateColorAsState(
+        targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
+        animationSpec = tween(220),
+        label = "nav_item_color"
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = itemColor, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = label, tint = itemColor, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.height(2.dp))
-        Text(label, fontSize = 10.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, color = itemColor)
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = itemColor
+        )
     }
 }
