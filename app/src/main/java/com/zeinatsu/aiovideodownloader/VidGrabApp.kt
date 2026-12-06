@@ -3,17 +3,27 @@ package com.zeinatsu.aiovideodownloader
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -21,6 +31,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -42,6 +53,7 @@ import java.io.File
 
 // Theme Colors
 val PrimaryBlue = Color(0xFF2563EB)
+val AccentPurple = Color(0xFF6366F1)
 val SuccessGreen = Color(0xFF10B981)
 val WarningAmber = Color(0xFFF59E0B)
 val DangerRed = Color(0xFFEF4444)
@@ -81,10 +93,22 @@ enum class NavTab(val title: String, val icon: ImageVector) {
     ACCOUNT("Account", Icons.Outlined.Person)
 }
 
+enum class SidebarMenu(val title: String, val icon: ImageVector) {
+    PROFILE("Profil Akun", Icons.Outlined.Person),
+    DOWNLOADS("Unduhan & Jaringan", Icons.Outlined.Download),
+    STORAGE("Folder Penyimpanan", Icons.Outlined.Folder),
+    SUBTITLE("Subtitle", Icons.Outlined.Subtitles),
+    ENGINE("Engine yt-dlp & Versi", Icons.Outlined.SystemUpdate)
+}
+
 @Composable
 fun VidGrabApp(viewModel: DownloaderViewModel) {
     var isDarkMode by remember { mutableStateOf(false) }
     var currentTab by remember { mutableStateOf(NavTab.HOME) }
+    var isAccountSidebarOpen by remember { mutableStateOf(false) }
+
+    var username by remember { mutableStateOf("VidGrab Panel") }
+    var hasCustomUsername by remember { mutableStateOf(false) }
 
     val storagePath by viewModel.storagePath.collectAsState()
     val advancedOptions by viewModel.advancedOptions.collectAsState()
@@ -92,6 +116,8 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     var showStorageModal by remember { mutableStateOf(false) }
     var showAdvancedOptionsModal by remember { mutableStateOf(false) }
     var showDonateDialog by remember { mutableStateOf(false) }
+    var showEditUsernameDialog by remember { mutableStateOf(false) }
+    var showEngineSettingsDialog by remember { mutableStateOf(false) }
 
     val themeColors = if (isDarkMode) {
         AppThemeColors(DarkBg, DarkSurface, DarkSurfaceSubtle, DarkBorder, DarkTextPrimary, DarkTextSecondary, true)
@@ -100,75 +126,463 @@ fun VidGrabApp(viewModel: DownloaderViewModel) {
     }
 
     CompositionLocalProvider(LocalAppColors provides themeColors) {
-        Scaffold(
-            containerColor = themeColors.bg,
-            topBar = {
-                VidGrabHeader(
-                    isDark = isDarkMode,
-                    onToggleDark = { isDarkMode = !isDarkMode }
-                )
-            },
-            bottomBar = {
-                VidGrabBottomNav(
-                    currentTab = currentTab,
-                    onTabSelected = {
-                        currentTab = it
-                        if (it == NavTab.FILES) viewModel.refreshFilesList()
-                    }
-                )
+        Box(modifier = Modifier.fillMaxSize()) {
+            val blurModifier = if (isAccountSidebarOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(12.dp)
+            } else {
+                Modifier
             }
-        ) { paddingValues ->
-            Box(
+
+            Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
-            ) {
-                when (currentTab) {
-                    NavTab.HOME -> HomeScreen(
-                        viewModel = viewModel,
-                        storagePath = storagePath,
-                        onOpenStorageModal = { showStorageModal = true },
-                        onOpenAdvancedOptions = { showAdvancedOptionsModal = true }
+                    .then(blurModifier),
+                containerColor = themeColors.bg,
+                topBar = {
+                    VidGrabHeader(
+                        isDark = isDarkMode,
+                        onToggleDark = { isDarkMode = !isDarkMode }
                     )
-                    NavTab.FILES -> FilesHistoryScreen(viewModel = viewModel)
-                    NavTab.ALERTS -> AlertsScreen(viewModel = viewModel)
-                    NavTab.ACCOUNT -> AccountSettingsScreen(
-                        viewModel = viewModel,
-                        storagePath = storagePath,
-                        advancedOptions = advancedOptions,
-                        onOpenStorageModal = { showStorageModal = true },
-                        onOpenDonate = { showDonateDialog = true }
-                    )
-                }
-
-                if (showStorageModal) {
-                    StoragePickerModal(
-                        currentPath = storagePath,
-                        onDismiss = { showStorageModal = false },
-                        onSavePath = {
-                            viewModel.updateStoragePath(it)
-                            showStorageModal = false
+                },
+                bottomBar = {
+                    VidGrabBottomNav(
+                        currentTab = if (isAccountSidebarOpen) NavTab.ACCOUNT else currentTab,
+                        onTabSelected = { selected ->
+                            if (selected == NavTab.ACCOUNT) {
+                                if (currentTab != NavTab.HOME && currentTab != NavTab.FILES && currentTab != NavTab.ALERTS) {
+                                    currentTab = NavTab.HOME
+                                }
+                                isAccountSidebarOpen = true
+                            } else {
+                                isAccountSidebarOpen = false
+                                currentTab = selected
+                                if (selected == NavTab.FILES) viewModel.refreshFilesList()
+                            }
                         }
                     )
                 }
+            ) { paddingValues ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues)
+                ) {
+                    when (currentTab) {
+                        NavTab.HOME, NavTab.ACCOUNT -> HomeScreen(
+                            viewModel = viewModel,
+                            storagePath = storagePath,
+                            onOpenStorageModal = { showStorageModal = true },
+                            onOpenAdvancedOptions = { showAdvancedOptionsModal = true }
+                        )
+                        NavTab.FILES -> FilesHistoryScreen(viewModel = viewModel)
+                        NavTab.ALERTS -> AlertsScreen(viewModel = viewModel)
+                    }
+                }
+            }
 
-                if (showAdvancedOptionsModal) {
-                    AdvancedFormatOptionsModal(
-                        currentOptions = advancedOptions,
-                        onApply = {
-                            viewModel.updateAdvancedOptions(it)
-                            showAdvancedOptionsModal = false
-                        },
-                        onDismiss = { showAdvancedOptionsModal = false }
+            AnimatedVisibility(
+                visible = isAccountSidebarOpen,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(220))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = if (isDarkMode) 0.55f else 0.35f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            isAccountSidebarOpen = false
+                        }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isAccountSidebarOpen,
+                enter = slideInHorizontally(
+                    initialOffsetX = { fullWidth -> fullWidth },
+                    animationSpec = tween(280)
+                ),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { fullWidth -> fullWidth },
+                    animationSpec = tween(240)
+                ),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                AccountSidebarOverlay(
+                    viewModel = viewModel,
+                    username = username,
+                    subtitle = if (hasCustomUsername) "Selamat datang kembali" else "Selamat datang",
+                    advancedOptions = advancedOptions,
+                    onClose = { isAccountSidebarOpen = false },
+                    onEditProfile = { showEditUsernameDialog = true },
+                    onOpenStorageModal = { showStorageModal = true },
+                    onOpenEngineDialog = { showEngineSettingsDialog = true },
+                    onOpenDonate = { showDonateDialog = true }
+                )
+            }
+
+            if (showStorageModal) {
+                StoragePickerModal(
+                    currentPath = storagePath,
+                    onDismiss = { showStorageModal = false },
+                    onSavePath = {
+                        viewModel.updateStoragePath(it)
+                        showStorageModal = false
+                    }
+                )
+            }
+
+            if (showAdvancedOptionsModal) {
+                AdvancedFormatOptionsModal(
+                    currentOptions = advancedOptions,
+                    onApply = {
+                        viewModel.updateAdvancedOptions(it)
+                        showAdvancedOptionsModal = false
+                    },
+                    onDismiss = { showAdvancedOptionsModal = false }
+                )
+            }
+
+            if (showEditUsernameDialog) {
+                EditUsernameDialog(
+                    currentName = username,
+                    onDismiss = { showEditUsernameDialog = false },
+                    onSave = { newName ->
+                        if (newName.isNotBlank()) {
+                            username = newName.trim()
+                            hasCustomUsername = true
+                        }
+                        showEditUsernameDialog = false
+                    }
+                )
+            }
+
+            if (showEngineSettingsDialog) {
+                EngineInfoDialog(
+                    viewModel = viewModel,
+                    onDismiss = { showEngineSettingsDialog = false }
+                )
+            }
+
+            if (showDonateDialog) {
+                DonateDialog(onDismiss = { showDonateDialog = false })
+            }
+        }
+    }
+}
+
+@Composable
+fun AccountSidebarOverlay(
+    viewModel: DownloaderViewModel,
+    username: String,
+    subtitle: String,
+    advancedOptions: AdvancedDownloadOptions,
+    onClose: () -> Unit,
+    onEditProfile: () -> Unit,
+    onOpenStorageModal: () -> Unit,
+    onOpenEngineDialog: () -> Unit,
+    onOpenDonate: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    var selectedMenu by remember { mutableStateOf(SidebarMenu.PROFILE) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .fillMaxWidth(0.88f)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(vertical = 10.dp, horizontal = 8.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surface,
+        shadowElevation = 16.dp,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(PrimaryBlue.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = "Avatar",
+                        tint = PrimaryBlue,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
-                if (showDonateDialog) {
-                    DonateDialog(onDismiss = { showDonateDialog = false })
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = username,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = colors.textSecondary
+                    )
+                }
+
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceSubtle)
+                        .border(1.dp, colors.border, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardDoubleArrowRight,
+                        contentDescription = "Tutup Sidebar",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            SidebarMenu.entries.forEach { item ->
+                val isSelected = selectedMenu == item
+                val itemModifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .then(
+                        if (isSelected) {
+                            Modifier.background(Brush.horizontalGradient(listOf(PrimaryBlue, AccentPurple)))
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable {
+                        selectedMenu = item
+                        when (item) {
+                            SidebarMenu.PROFILE -> onEditProfile()
+                            SidebarMenu.DOWNLOADS -> viewModel.updateAdvancedOptions(
+                                advancedOptions.copy(wifiOnly = !advancedOptions.wifiOnly)
+                            )
+                            SidebarMenu.STORAGE -> onOpenStorageModal()
+                            SidebarMenu.SUBTITLE -> viewModel.updateAdvancedOptions(
+                                advancedOptions.copy(includeSubtitles = !advancedOptions.includeSubtitles)
+                            )
+                            SidebarMenu.ENGINE -> onOpenEngineDialog()
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+
+                Row(
+                    modifier = itemModifier,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.title,
+                        tint = if (isSelected) Color.White else colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = item.title,
+                        fontSize = 14.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    when (item) {
+                        SidebarMenu.DOWNLOADS -> Text(
+                            text = if (advancedOptions.wifiOnly) "Wi-Fi" else "Semua",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color.White else PrimaryBlue
+                        )
+                        SidebarMenu.SUBTITLE -> Text(
+                            text = if (advancedOptions.includeSubtitles) "ON" else "OFF",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color.White else colors.textSecondary
+                        )
+                        else -> {}
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = colors.border)
+
+            Text(
+                text = "AKUN TERHUBUNG",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = PrimaryBlue,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+
+            ConnectedAccountRow("YouTube", Color(0xFFEF4444))
+            Spacer(modifier = Modifier.height(8.dp))
+            ConnectedAccountRow("Instagram", Color(0xFF10B981))
+            Spacer(modifier = Modifier.height(8.dp))
+            ConnectedAccountRow("TikTok", Color(0xFFF59E0B))
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = PrimaryBlue.copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.15f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AccentPurple),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Favorite, contentDescription = "Donate", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Donate untuk Author", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                        Text("Dukung pengembangan", fontSize = 11.sp, color = colors.textSecondary)
+                    }
+                    Button(
+                        onClick = onOpenDonate,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentPurple),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("Donate", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+fun ConnectedAccountRow(platform: String, dotColor: Color) {
+    val colors = LocalAppColors.current
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceSubtle,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                Toast.makeText(context, "$platform siap digunakan tanpa login", Toast.LENGTH_SHORT).show()
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(text = platform, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary, modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+fun EditUsernameDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ubah Username", fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Username") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onSave(text) }) { Text("Simpan") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+fun EngineInfoDialog(
+    viewModel: DownloaderViewModel,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val updateStatus by viewModel.engineUpdateStatus.collectAsState()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = { Text("Engine & Versi Aplikasi", fontWeight = FontWeight.Bold, color = colors.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Versi Aplikasi: v2.0.0", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                Text(
+                    text = updateStatus ?: "Core Engine yt-dlp: ${viewModel.getEngineVersion()}",
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { viewModel.updateYtDlpEngine() },
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+            ) {
+                Text("Update yt-dlp", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }
 
 @Composable
@@ -948,12 +1362,7 @@ fun FilesHistoryScreen(viewModel: DownloaderViewModel) {
             onDismissRequest = { filePendingDelete = null },
             containerColor = colors.surface,
             title = {
-                Text(
-                    text = "Hapus Item Unduhan?",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = colors.textPrimary
-                )
+                Text("Hapus Item Unduhan?", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textPrimary)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1040,188 +1449,6 @@ private fun shareMediaFile(context: Context, file: File) {
         context.startActivity(Intent.createChooser(intent, "Bagikan file"))
     } catch (e: Exception) {
         Toast.makeText(context, "Gagal membagikan file", Toast.LENGTH_SHORT).show()
-    }
-}
-
-@Composable
-fun AccountSettingsScreen(
-    viewModel: DownloaderViewModel,
-    storagePath: String,
-    advancedOptions: AdvancedDownloadOptions,
-    onOpenStorageModal: () -> Unit,
-    onOpenDonate: () -> Unit
-) {
-    val colors = LocalAppColors.current
-    val updateStatus by viewModel.engineUpdateStatus.collectAsState()
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Text("UNDUHAN & JARINGAN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Unduh hanya lewat Wi-Fi", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.textPrimary)
-                            Text("Mencegah kuota data seluler terpakai", fontSize = 11.sp, color = colors.textSecondary)
-                        }
-                        Switch(
-                            checked = advancedOptions.wifiOnly,
-                            onCheckedChange = { viewModel.updateAdvancedOptions(advancedOptions.copy(wifiOnly = it)) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = PrimaryBlue)
-                        )
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.border)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenStorageModal() },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Folder Penyimpanan Bawaan", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.textPrimary)
-                            Text(storagePath, fontSize = 11.sp, color = PrimaryBlue)
-                        }
-                        Text("Ubah", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.border)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Simpan Subtitle Otomatis", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.textPrimary)
-                            Text("Unduh file .srt jika tersedia", fontSize = 11.sp, color = colors.textSecondary)
-                        }
-                        Switch(
-                            checked = advancedOptions.includeSubtitles,
-                            onCheckedChange = { viewModel.updateAdvancedOptions(advancedOptions.copy(includeSubtitles = it)) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = PrimaryBlue)
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Text("DUKUNGAN & AUTHOR", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFFE4E6)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color(0xFFE11D48), modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Donate untuk Author", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
-                        Text("Dukung pengembangan aplikasi agar tetap gratis & tanpa iklan.", fontSize = 11.sp, color = colors.textSecondary)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = onOpenDonate,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text("Donasi", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        item {
-            Text("TENTANG APLIKASI & ENGINE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Core Engine (yt-dlp)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                            Text(
-                                text = updateStatus ?: "Versi: ${viewModel.getEngineVersion()}",
-                                fontSize = 11.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                        Button(
-                            onClick = { viewModel.updateYtDlpEngine() },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text("Update", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.border)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Versi Aplikasi", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                        Surface(shape = RoundedCornerShape(8.dp), color = colors.surfaceSubtle) {
-                            Text(
-                                text = "v1.0.2 (yt-dlp Native)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1442,13 +1669,13 @@ fun DonateDialog(onDismiss: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Transfer Langsung DANA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF008CEB))
+                            Text("Copy Link Ini", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF008CEB))
                             Text(danaNumber, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         TextButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(danaNumber))
-                                Toast.makeText(context, "Nomor DANA disalin!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Link Telah disalin!", Toast.LENGTH_SHORT).show()
                             }
                         ) {
                             Text("Salin", fontWeight = FontWeight.Bold, color = Color(0xFF008CEB))
